@@ -1,4 +1,4 @@
-const CACHE_NAME = 'taberu-cache-v1';
+const CACHE_NAME = 'taberu-cache-v2';
 
 // オフラインでも動かしたいファイルの一覧
 const URLS_TO_CACHE = [
@@ -6,6 +6,7 @@ const URLS_TO_CACHE = [
   './index.html',
   './manifest.json',
   './pantrynutri_foods.json',
+  './tailwindcss.js',
   './icon-192.png',
   './icon-512.png'
   // ※ CSSやJSファイルが別にある場合はここに追加（例: './style.css', './app.js'）
