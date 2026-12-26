@@ -213,8 +213,7 @@
             { key: 'omega3', short: 'ω3', name: 'オメガ3脂肪酸', en: 'Omega-3', unit: 'g', group: 'mineral', type: 'min', color: THEME_COLORS.mineral, desc: '細胞膜の構成成分となり、脳や神経の機能、血液中の脂質バランス、炎症反応の調整に関わる脂肪酸。体内で十分に合成できないため、食事から摂取する必要がある。特にEPA・DHAは青魚に多く含まれ、中性脂肪を低下させる働きがある。', recs: ['Salmon / サーモン', 'Mackerel / サバ', 'Horse mackerel / アジ', 'Walnuts / くるみ', 'Chia Seeds / チアシード'] }
         ];
 
-        <script type="module">
-  const FOODS_URL = new URL('./pantrynutri_foods.json', import.meta.url);
+  const FOODS_URL = './pantrynutri_foods.json';
   let DEFAULT_FOODS = [];
   window.DEFAULT_FOODS = DEFAULT_FOODS;
 
@@ -239,12 +238,18 @@
       console.error(err);
     }
 
-    // ★ここに、DEFAULT_FOODS を使う最初の処理（一覧描画など）を置く
-    // 例: renderFoods(DEFAULT_FOODS);
+    // すでに保存データがなければ、読み込んだ食材DBをセットして再描画する
+    if (typeof state !== 'undefined' && (!Array.isArray(state.foods) || state.foods.length === 0)) {
+      state.foods = JSON.parse(JSON.stringify(DEFAULT_FOODS));
+      if (typeof saveState === 'function') saveState();
+    }
+    if (typeof render === 'function') {
+      render();
+    }
   }
 
   initApp();
-</script>
+
 
 
         // ============================================================
