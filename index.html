@@ -1346,45 +1346,7 @@
             showToast('Multi-serving entry deleted.');
         }
 
-        function exportHistoryJSON() {
-            const payload = {
-                purchases: state.purchases,
-                eatingOut: state.eatingOut,
-                parties: state.parties
-            };
-            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = 'pantrynutri_history.json';
-            a.click();
-            URL.revokeObjectURL(url);
-            showToast('History JSON exported');
-        }
-
-        function importHistoryJSON(e) {
-            const file = e.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = ev => {
-                try {
-                    const parsed = JSON.parse(ev.target.result);
-                    if (Array.isArray(parsed)) {
-                        state.purchases = parsed;
-                    } else if (parsed && typeof parsed === 'object') {
-                        if (Array.isArray(parsed.purchases)) state.purchases = parsed.purchases;
-                        if (parsed.eatingOut && typeof parsed.eatingOut === 'object') state.eatingOut = parsed.eatingOut;
-                        if (parsed.parties && typeof parsed.parties === 'object') state.parties = parsed.parties;
-                    } else {
-                        showToast('Invalid JSON format');
-                        return;
-                    }
-                    saveState();
-                    render();
-                    showToast('History JSON imported');
-                } catch {
-                    showToast('Failed to import JSON');
-                }
+        function 
             };
             reader.readAsText(file);
         }
@@ -1634,7 +1596,7 @@
                         state.foods = parsed;
                         saveState();
                         render();
-                        showToast('食品JSONを読み込みました');
+                        showToast('Purchase History Imported');
                     } else {
                         showToast('JSON形式が不正です');
                     }
@@ -1744,12 +1706,16 @@
             `;
         }
 
-        // Export profile, energy formula/PAL settings, nutrient settings, and memos as JSON
-        function exportSettingsJSON() {
+        // ============================================================
+        // UNIFIED BACKUP EXPORT & IMPORT (Settings + Monthly Profiles + History)
+        // ============================================================
+        function exportAllBackupJSON() {
             const payload = {
-                type: 'taberu_settings',
-                version: 1,
+                type: 'taberu_backup',
+                version: 2,
+                exportedAt: new Date().toISOString(),
                 profile: state.profile || {},
+                monthlyProfiles: state.monthlyProfiles || {},
                 energy: {
                     energyFormulaOverride: state.energyFormulaOverride ?? null,
                     energyFormulaMemo: state.energyFormulaMemo ?? '',
@@ -1776,20 +1742,23 @@
                     mgMatrixOverride: state.mgMatrixOverride ?? null,
                     znMatrixOverride: state.znMatrixOverride ?? null,
                     targetOverrides: state.targetOverrides || {}
-                }
+                },
+                purchases: state.purchases || [],
+                eatingOut: state.eatingOut || {},
+                parties: state.parties || {}
             };
+
             const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `taberu_settings_${todayIso}.json`;
+            a.download = `taberu_backup_${todayIso}.json`;
             a.click();
             URL.revokeObjectURL(url);
-            showToast('設定JSONを出力しました');
+            showToast('Settings & History JSON exported');
         }
 
-        // Import profile, nutrient settings, and memos from JSON
-        function importSettingsJSON(e) {
+        function importAllBackupJSON(e) {
             const file = e.target.files && e.target.files[0];
             if (!file) return;
             const reader = new FileReader();
@@ -1797,52 +1766,92 @@
                 try {
                     const parsed = JSON.parse(ev.target.result);
                     if (!parsed || typeof parsed !== 'object') {
-                        showToast('JSON形式が不正です');
+                        showToast('Invalid JSON format');
                         return;
                     }
 
-                    if (parsed.profile && typeof parsed.profile === 'object') {
-                        state.profile = { ...state.profile, ...parsed.profile };
-                    }
+                    // 1. 旧形式（配列のみの購入履歴JSON）への互換対応
+                    if (Array.isArray(parsed)) {
+                        state.purchases = parsed;
+                    } else {
+                        // 2. プロフィール・月別身体データ履歴の復元
+                        if (parsed.profile && typeof parsed.profile === 'object') {
+                            state.profile = { ...state.profile, ...parsed.profile };
+                        }
+                        if (parsed.monthlyProfiles && typeof parsed.monthlyProfiles === 'object') {
+                            state.monthlyProfiles = { ...(state.monthlyProfiles || {}), ...parsed.monthlyProfiles };
+                        }
 
-                    const en = parsed.energy && typeof parsed.energy === 'object' ? parsed.energy : parsed;
-                    if ('energyFormulaOverride' in en) state.energyFormulaOverride = en.energyFormulaOverride ?? null;
-                    if ('energyFormulaMemo' in en) state.energyFormulaMemo = en.energyFormulaMemo ?? '';
-                    if ('palTableOverride' in en) state.palTableOverride = en.palTableOverride ?? null;
-                    if ('palTableMemo' in en) state.palTableMemo = en.palTableMemo ?? '';
+                        // 3. カスタム計算式・栄養目標設定の復元
+                        const en = parsed.energy && typeof parsed.energy === 'object' ? parsed.energy : parsed;
+                        if ('energyFormulaOverride' in en) state.energyFormulaOverride = en.energyFormulaOverride ?? null;
+                        if ('energyFormulaMemo' in en) state.energyFormulaMemo = en.energyFormulaMemo ?? '';
+                        if ('palTableOverride' in en) state.palTableOverride = en.palTableOverride ?? null;
+                        if ('palTableMemo' in en) state.palTableMemo = en.palTableMemo ?? '';
 
-                    const pfc = parsed.pfc && typeof parsed.pfc === 'object' ? parsed.pfc : parsed;
-                    ['proteinMatrixOverride', 'proteinMatrixMemo', 'proteinFloorRatesOverride', 'proteinFloorMemo', 'proteinMinAbsOverride', 'proteinAbsMemo', 'proteinKcalMemo', 'fatFormulaOverride', 'fatFormulaMemo', 'carbsFormulaOverride', 'carbsFormulaMemo'].forEach(k => {
-                        if (k in pfc) state[k] = pfc[k];
-                    });
+                        const pfc = parsed.pfc && typeof parsed.pfc === 'object' ? parsed.pfc : parsed;
+                        ['proteinMatrixOverride', 'proteinMatrixMemo', 'proteinFloorRatesOverride', 'proteinFloorMemo', 'proteinMinAbsOverride', 'proteinAbsMemo', 'proteinKcalMemo', 'fatFormulaOverride', 'fatFormulaMemo', 'carbsFormulaOverride', 'carbsFormulaMemo'].forEach(k => {
+                            if (k in pfc) state[k] = pfc[k];
+                        });
 
-                    const nut = parsed.nutrients && typeof parsed.nutrients === 'object' ? parsed.nutrients : parsed;
-                    if (nut.nutrientFormulaOverrides && typeof nut.nutrientFormulaOverrides === 'object') {
-                        state.nutrientFormulaOverrides = nut.nutrientFormulaOverrides;
-                    }
-                    if (nut.nutrientFormulaMemos && typeof nut.nutrientFormulaMemos === 'object') {
-                        state.nutrientFormulaMemos = nut.nutrientFormulaMemos;
-                    }
-                    if (nut.upperLimitOverrides && typeof nut.upperLimitOverrides === 'object') {
-                        state.upperLimitOverrides = nut.upperLimitOverrides;
-                    }
-                    if ('mgMatrixOverride' in nut) state.mgMatrixOverride = nut.mgMatrixOverride ?? null;
-                    if ('znMatrixOverride' in nut) state.znMatrixOverride = nut.znMatrixOverride ?? null;
-                    if (nut.targetOverrides && typeof nut.targetOverrides === 'object') {
-                        state.targetOverrides = nut.targetOverrides;
-                    }
+                        const nut = parsed.nutrients && typeof parsed.nutrients === 'object' ? parsed.nutrients : parsed;
+                        if (nut.nutrientFormulaOverrides && typeof nut.nutrientFormulaOverrides === 'object') {
+                            state.nutrientFormulaOverrides = nut.nutrientFormulaOverrides;
+                        }
+                        if (nut.nutrientFormulaMemos && typeof nut.nutrientFormulaMemos === 'object') {
+                            state.nutrientFormulaMemos = nut.nutrientFormulaMemos;
+                        }
+                        if (nut.upperLimitOverrides && typeof nut.upperLimitOverrides === 'object') {
+                            state.upperLimitOverrides = nut.upperLimitOverrides;
+                        }
+                        if ('mgMatrixOverride' in nut) state.mgMatrixOverride = nut.mgMatrixOverride ?? null;
+                        if ('znMatrixOverride' in nut) state.znMatrixOverride = nut.znMatrixOverride ?? null;
+                        if (nut.targetOverrides && typeof nut.targetOverrides === 'object') {
+                            state.targetOverrides = nut.targetOverrides;
+                        }
 
-                    saveState();
+                        // 4. 買い物・外食・会食履歴の復元（既存データを消さずに合体・マージ）
+                        if (Array.isArray(parsed.purchases)) {
+                            const existingMap = new Map((state.purchases || []).map(p => [p.id, p]));
+                            parsed.purchases.forEach(p => {
+                                if (p && p.id) existingMap.set(p.id, p);
+                            });
+                            state.purchases = Array.from(existingMap.values());
+                        }
+                        if (parsed.eatingOut && typeof parsed.eatingOut === 'object') {
+                            state.eatingOut = { ...(state.eatingOut || {}), ...parsed.eatingOut };
+                        }
+                        if (parsed.parties && typeof parsed.parties === 'object') {
+                            const mergedParties = { ...(state.parties || {}) };
+                            Object.entries(parsed.parties).forEach(([ym, list]) => {
+                                if (!Array.isArray(list)) return;
+                                const cur = Array.isArray(mergedParties[ym]) ? mergedParties[ym] : [];
+                                const pMap = new Map(cur.map(item => [item.id || JSON.stringify(item), item]));
+                                list.forEach(item => pMap.set(item.id || JSON.stringify(item), item));
+                                mergedParties[ym] = Array.from(pMap.values());
+                            });
+                            state.parties = mergedParties;
+                        }
+
+                    // 読み込んだ monthlyProfiles を保護しつつ保存・再描画
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                     render();
-                    showToast('設定JSONを読み込みました');
+                    showToast('Settings & History JSON imported');
                 } catch {
-                    showToast('設定JSONの読み込みに失敗しました');
+                    showToast('Failed to import JSON');
                 } finally {
                     e.target.value = '';
                 }
             };
             reader.readAsText(file);
         }
+
+        // Settings側・History側のどちらのボタンから呼ばれても同じ統合処理を実行
+        function exportSettingsJSON() { exportAllBackupJSON(); }
+        function importSettingsJSON(e) { importAllBackupJSON(e); }
+        function exportHistoryJSON() { exportAllBackupJSON(); }
+        function importHistoryJSON(e) { importAllBackupJSON(e); }
+
 
         let bmrModalEditing = false;
         let tdeeModalEditing = false;
