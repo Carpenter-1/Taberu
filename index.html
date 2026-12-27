@@ -266,6 +266,7 @@
                 activityLevel: null,
                 trainingFreq: null
             },
+            monthlyProfiles: {},
             energyFormulaOverride: null,
             energyFormulaMemo: '',
             palTableOverride: null,
@@ -321,6 +322,12 @@
 
         function saveState() {
             try {
+                // 現在のリアルな年月の身体データをスナップショットとして自動保存
+                if (hasProfileConfigured(state.profile)) {
+                    if (!state.monthlyProfiles) state.monthlyProfiles = {};
+                    const currentRealYm = getYearMonthKey(new Date().getFullYear(), new Date().getMonth() + 1);
+                    state.monthlyProfiles[currentRealYm] = JSON.parse(JSON.stringify(state.profile));
+                }
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
             } catch (e) {
                 showToast('保存に失敗しました');
@@ -689,10 +696,34 @@
             return fallback !== undefined ? Number(fallback) : 1.5;
         }
 
-        function calcDailyTargets() {
-            const p = state.profile;
+                // 指定した年月（yyyy-MM）の身体データを取得する
+        function getProfileForMonth(ym) {
+            const mp = state.monthlyProfiles || {};
+            if (mp[ym] && hasProfileConfigured(mp[ym])) {
+                return mp[ym];
+            }
+            const pastKeys = Object.keys(mp).filter(k => k < ym && hasProfileConfigured(mp[k])).sort();
+            if (pastKeys.length > 0) {
+                return mp[pastKeys[pastKeys.length - 1]];
+            }
+            return state.profile;
+        }
+
+        // 指定日時点での年齢を計算する
+        function getAgeAtDate(dobStr, refDate = new Date()) {
+            if (!dobStr) return 30;
+            const dob = new Date(dobStr);
+            if (Number.isNaN(dob.getTime())) return 30;
+            let age = refDate.getFullYear() - dob.getFullYear();
+            const m = refDate.getMonth() - dob.getMonth();
+            if (m < 0 || (m === 0 && refDate.getDate() < dob.getDate())) age--;
+            return Math.max(1, age);
+        }
+
+        function calcDailyTargets(targetProfile = state.profile, refDate = new Date()) {
+            const p = targetProfile || state.profile;
             const configured = hasProfileConfigured(p);
-            const age = getAge(p.dob);
+            const age = getAgeAtDate(p.dob, refDate);
             const h = Number(p.height);
             const w = Number(p.weight);
             const act = Number(p.activityLevel) || 2;
@@ -750,7 +781,7 @@
             const omega3 = evalOr('omega3', omega3Def);
 
             let calciumDef = 800, vitDDef = 9.0, vitB12Def = 4.0, folateDef = 240, ironDef = 11.0;
-            if (age >= 50 && age <= 64) { vitB12Def = 4.5; omega3Def; }
+            if (age >= 50 && age <= 64) { vitB12Def = 4.5; }
             else if (age >= 65) { calciumDef = 850; vitB12Def = 5.0; ironDef = 7.5; }
 
             const mgAdd = mgMatrix[trIdx][actIdx];
@@ -806,7 +837,7 @@
             return merged;
         }
 
-        function getMonthStats(y, m) {
+                function getMonthStats(y, m) {
             const ym = getYearMonthKey(y, m);
             const days = getDaysInMonth(y, m);
             const baseMeals = days * 3;
@@ -829,12 +860,15 @@
         }
 
         function calcPeriodData(monthsBack = 1) {
-            const daily = calcDailyTargets();
-            const age = getAge(state.profile.dob);
-            const ulDaily = getUpperLimits(age);
+            const selectedYm = getYearMonthKey(selectedYear, selectedMonth);
+            const selectedMonthEnd = new Date(selectedYear, selectedMonth, 0);
+            const daily = calcDailyTargets(getProfileForMonth(selectedYm), selectedMonthEnd);
 
             const targetTotals = {};
             NUTRIENTS.forEach(n => targetTotals[n.key] = 0);
+            const ulTotals = { iron: 0, zinc: 0, vitA: 0, vitD: 0, vitE: 0 };
+            Object.keys(state.upperLimitOverrides || {}).forEach(k => ulTotals[k] = 0);
+
             let totalEffectiveDays = 0;
             let totalEnergyMin = 0, totalEnergyMax = 0;
 
@@ -849,13 +883,74 @@
             for (let i = 0; i < monthsBack; i++) {
                 const d = new Date(selectedYear, selectedMonth - 1 - i, 1);
                 const y = d.getFullYear(), m = d.getMonth() + 1;
-                targetMonthKeys.push(getYearMonthKey(y, m));
+                const ym = getYearMonthKey(y, m);
+                targetMonthKeys.push(ym);
+
+                const monthEnd = new Date(y, m, 0);
+                const mProfile = getProfileForMonth(ym);
+                const mDaily = calcDailyTargets(mProfile, monthEnd);
+                const mAge = getAgeAtDate(mProfile.dob, monthEnd);
+                const mUlDaily = getUpperLimits(mAge);
+
                 const st = getMonthStats(y, m);
                 totalEffectiveDays += st.effectiveDays;
-                totalEnergyMin += daily.energyMin * st.effectiveDays;
-                totalEnergyMax += daily.energyMax * st.effectiveDays;
-                NUTRIENTS.forEach(n => targetTotals[n.key] += daily[n.key] * st.effectiveDays);
+                totalEnergyMin += mDaily.energyMin * st.effectiveDays;
+                totalEnergyMax += mDaily.energyMax * st.effectiveDays;
+                NUTRIENTS.forEach(n => targetTotals[n.key] += mDaily[n.key] * st.effectiveDays);
+                Object.keys(mUlDaily).forEach(k => {
+                    ulTotals[k] = (ulTotals[k] || 0) + mUlDaily[k] * st.effectiveDays;
+                });
             }
+
+            state.purchases.forEach(pur => {
+                const food = state.foods.find(f => f.id === pur.foodId);
+                if (!food) return;
+
+                let ratio = 0;
+                if (pur.isLongTerm) {
+                    if (!pur.consumedDate) return;
+                    const start = new Date(pur.date);
+                    const end = new Date(pur.consumedDate);
+                    const diffMonths = Math.max(1, (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()) + 1);
+                    let overlap = 0;
+                    targetMonthKeys.forEach(ym => {
+                        const [ty, tm] = ym.split('-').map(Number);
+                        const idx = ty * 12 + tm;
+                        const sIdx = start.getFullYear() * 12 + (start.getMonth() + 1);
+                        const eIdx = end.getFullYear() * 12 + (end.getMonth() + 1);
+                        if (idx >= sIdx && idx <= eIdx) overlap++;
+                    });
+                    ratio = overlap / diffMonths;
+                } else if (targetMonthKeys.includes(pur.date.slice(0, 7))) {
+                    ratio = 1;
+                }
+
+                if (ratio <= 0) return;
+
+                const grams = purchaseToGrams(food, pur) * ratio;
+                const factor = grams / 100;
+
+                NUTRIENTS.forEach(n => {
+                    const val = (Number(food[n.key]) || 0) * factor;
+                    intake[n.key] += val;
+                    if (val > 0) {
+                        foodContrib[n.key].push({ id: food.id, name: food.nameJa, en: food.nameEn, val, unit: n.unit });
+                    }
+                });
+
+                if (food.satFat || food.unsatFat) {
+                    hasFatDetail = true;
+                    satFatTotal += (Number(food.satFat) || 0) * factor;
+                    unsatFatTotal += (Number(food.unsatFat) || 0) * factor;
+                }
+            });
+
+            return {
+                daily, targets: targetTotals, intake, ulTotals,
+                energyMin: totalEnergyMin, energyMax: totalEnergyMax,
+                effectiveDays: totalEffectiveDays, satFatTotal, unsatFatTotal, hasFatDetail, foodContrib
+            };
+        }
 
             const ulTotals = {};
             Object.keys(ulDaily).forEach(k => ulTotals[k] = ulDaily[k] * totalEffectiveDays);
