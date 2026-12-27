@@ -952,59 +952,6 @@
             };
         }
 
-            const ulTotals = {};
-            Object.keys(ulDaily).forEach(k => ulTotals[k] = ulDaily[k] * totalEffectiveDays);
-
-            state.purchases.forEach(pur => {
-                const food = state.foods.find(f => f.id === pur.foodId);
-                if (!food) return;
-
-                let ratio = 0;
-                if (pur.isLongTerm) {
-                    if (!pur.consumedDate) return;
-                    const start = new Date(pur.date);
-                    const end = new Date(pur.consumedDate);
-                    const diffMonths = Math.max(1, (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()) + 1);
-                    let overlap = 0;
-                    targetMonthKeys.forEach(ym => {
-                        const [ty, tm] = ym.split('-').map(Number);
-                        const idx = ty * 12 + tm;
-                        const sIdx = start.getFullYear() * 12 + (start.getMonth() + 1);
-                        const eIdx = end.getFullYear() * 12 + (end.getMonth() + 1);
-                        if (idx >= sIdx && idx <= eIdx) overlap++;
-                    });
-                    ratio = overlap / diffMonths;
-                } else if (targetMonthKeys.includes(pur.date.slice(0, 7))) {
-                    ratio = 1;
-                }
-
-                if (ratio <= 0) return;
-
-                const grams = purchaseToGrams(food, pur) * ratio;
-                const factor = grams / 100;
-
-                NUTRIENTS.forEach(n => {
-                    const val = (Number(food[n.key]) || 0) * factor;
-                    intake[n.key] += val;
-                    if (val > 0) {
-                        foodContrib[n.key].push({ id: food.id, name: food.nameJa, en: food.nameEn, val, unit: n.unit });
-                    }
-                });
-
-                if (food.satFat || food.unsatFat) {
-                    hasFatDetail = true;
-                    satFatTotal += (Number(food.satFat) || 0) * factor;
-                    unsatFatTotal += (Number(food.unsatFat) || 0) * factor;
-                }
-            });
-
-            return {
-                daily, targets: targetTotals, intake, ulTotals,
-                energyMin: totalEnergyMin, energyMax: totalEnergyMax,
-                effectiveDays: totalEffectiveDays, satFatTotal, unsatFatTotal, hasFatDetail, foodContrib
-            };
-        }
-
         function getNutrientStatus(key, val, target, ul) {
             const def = NUTRIENTS.find(n => n.key === key);
             if (!def || target <= 0) return 'ok';
