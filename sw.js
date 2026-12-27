@@ -1,4 +1,4 @@
-const CACHE_NAME = 'taberu-cache-v3';
+const CACHE_NAME = 'taberu-cache-v4';
 
 // オフラインでも動かしたいファイルの一覧
 const URLS_TO_CACHE = [
