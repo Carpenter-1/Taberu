@@ -1577,7 +1577,7 @@
             a.download = 'pantrynutri_foods.json';
             a.click();
             URL.revokeObjectURL(url);
-            showToast('JSONを出力しました');
+            showToast('Food DB JSON exported');
         }
 
         function importFoodsJSON(e) {
@@ -1593,10 +1593,10 @@
                         render();
                         showToast('Purchase History Imported');
                     } else {
-                        showToast('JSON形式が不正です');
+                        showToast('Invalid JSON format');
                     }
                 } catch {
-                    showToast('読み込みに失敗しました');
+                    showToast('Failed to import JSON');
                 }
             };
             reader.readAsText(file);
@@ -1827,6 +1827,7 @@
                             });
                             state.parties = mergedParties;
                         }
+                    }
 
                     // 読み込んだ monthlyProfiles を保護しつつ保存・再描画
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
