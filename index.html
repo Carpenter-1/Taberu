@@ -1147,8 +1147,10 @@
             const st = getMonthStats(selectedYear, selectedMonth);
             const eoToday = state.eatingOut[todayIso] || { b: false, l: false, d: false };
             const absCount = getMonthAbsences(selectedYear, selectedMonth).length;
-            const isTodayAbsent = isTodayInAbsence();
+            const todayAbsence = (state.absences || []).find(ab => ab.start <= todayIso && ab.end >= todayIso);
+            const isTodayAbsent = Boolean(todayAbsence);
             const isAbsenceOn = isTodayAbsent || absCount > 0;
+
 
             const eVal = Math.round(data.intake.energy);
             const eTgt = Math.round(data.targets.energy);
@@ -1242,7 +1244,7 @@
                         <button onclick="openAbsenceListModal()" class="w-full rounded-xl bg-[#0F6E6E]/10 border border-[#0F6E6E]/25 px-3 py-2 flex items-center justify-between text-left transition hover:bg-[#0F6E6E]/15">
                             <div class="flex items-center gap-2 min-w-0">
                                 <span class="w-2 h-2 rounded-full bg-ocean animate-pulse shrink-0"></span>
-                                <span class="text-[11px] font-semibold text-ocean truncate">Away mode active today (3 meals deducted)</span>
+                                <span class="text-[11px] font-semibold text-ocean truncate">Away mode active today from ${todayAbsence.start} to ${todayAbsence.end}</span>
                             </div>
                             <span class="text-[10px] font-bold text-ocean shrink-0 ml-2">Edit →</span>
                         </button>
@@ -1550,15 +1552,32 @@
             const range = state.viewMonthsRange || 1;
             const data = calcPeriodData(range);
 
-            // 選択中の期間（1M, 3M, 6M, 12M）内に購入記録が1件もないか判定
-            const targetMonthKeys = new Set();
+            // 選択中の期間（1M, 3M, 6M, 12M）内に有効な消費・購入記録が1件もないか判定
+            // ※未消費のLong-term品は除外し、過去に購入して今月に按分されたLong-term品は「記録あり」とみなす
+            const targetMonthKeys = [];
             for (let i = 0; i < range; i++) {
                 const d = new Date(selectedYear, selectedMonth - 1 - i, 1);
-                targetMonthKeys.add(getYearMonthKey(d.getFullYear(), d.getMonth() + 1));
+                targetMonthKeys.push(getYearMonthKey(d.getFullYear(), d.getMonth() + 1));
             }
-            const hasPurchases = (state.purchases || []).some(p => p.date && targetMonthKeys.has(p.date.slice(0, 7)));
 
-            if (!hasPurchases) {
+            const hasEffectiveRecords = (state.purchases || []).some(pur => {
+                if (!pur || !pur.date) return false;
+                if (pur.isLongTerm) {
+                    if (!pur.consumedDate) return false; // 未消費のLong-termはカウントしない
+                    const start = new Date(pur.date);
+                    const end = new Date(pur.consumedDate);
+                    const sIdx = start.getFullYear() * 12 + (start.getMonth() + 1);
+                    const eIdx = end.getFullYear() * 12 + (end.getMonth() + 1);
+                    return targetMonthKeys.some(ym => {
+                        const [ty, tm] = ym.split('-').map(Number);
+                        const idx = ty * 12 + tm;
+                        return idx >= sIdx && idx <= eIdx;
+                    });
+                }
+                return targetMonthKeys.includes(pur.date.slice(0, 7));
+            });
+
+            if (!hasEffectiveRecords) {
                 el.innerHTML = `
                     <div class="tab-view space-y-4 pb-4">
                         <div class="flex items-center justify-between">
@@ -1571,7 +1590,7 @@
                         </div>
 
                         <div class="bg-card border border-border rounded-2xl p-8 text-center text-xs text-muted">
-                            No purchases recorded for this month
+                            No nutrient intake recorded for this period
                         </div>
                     </div>
                 `;
